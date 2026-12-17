@@ -1,0 +1,84 @@
+name: Build G.VPN APK
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nothing_vpn
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack sources
+        working-directory: .
+        run: |
+          ZIP=$(ls *.zip | head -1)
+          echo "Unpacking $ZIP"
+          unzip -o "$ZIP"
+          # Если внутри архива нет папки nothing_vpn, но есть pubspec.yaml — переносим в nothing_vpn
+          if [ ! -d nothing_vpn ] && [ -f pubspec.yaml ]; then
+            mkdir -p nothing_vpn
+            mv * nothing_vpn/ 2>/dev/null || true
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android scaffold
+        run: |
+          cp -r lib /tmp/lib_backup
+          flutter create --platforms=android --org com.nothing.vpn --project-name nothing_vpn .
+          rm -rf lib && cp -r /tmp/lib_backup lib
+          rm -rf test
+
+      - name: Patch Android config
+        run: |
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' android/app/build.gradle*
+          sed -i '/^android {/a\    packaging { jniLibs { useLegacyPackaging = true } }' android/app/build.gradle*
+          sed -i '/^android {/a\    lint { checkReleaseBuilds = false; abortOnError = false }' android/app/build.gradle*
+          sed -i 's/android:label="[^"]*"/android:label="G.VPN"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/<activity/<activity android:screenOrientation="portrait"/' android/app/src/main/AndroidManifest.xml
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's#<manifest #<manifest xmlns:tools="http://schemas.android.com/tools" #' $M
+          sed -i 's#<application#<uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>\n    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions"/>\n    <application#' $M
+          for f in android/app/src/main/res/values*/styles.xml; do
+            sed -i '/<style name="\(LaunchTheme\|NormalTheme\)"/a\        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>\n        <item name="android:statusBarColor">@android:color/transparent</item>\n        <item name="android:navigationBarColor">@android:color/transparent</item>' "$f"
+          done
+
+      - name: Native Kotlin (stats, app list)
+        run: |
+          F=$(find android/app/src/main -name 'MainActivity.kt' | head -1)
+          PKG=$(grep -m1 '^package ' "$F")
+          { echo "$PKG"; echo; cat native/MainActivity.body.kt; } > "$F"
+
+      - run: flutter pub get
+
+      - name: Build
+        run: flutter build apk --release --split-per-abi --no-shrink
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: G.VPN-apk
+          path: nothing_vpn/build/app/outputs/flutter-apk/*.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Build ${{ github.run_number }}
+          files: nothing_vpn/build/app/outputs/flutter-apk/*.apk
