@@ -1,0 +1,271 @@
+diff --git a/lib/main.dart b/lib/main.dart
+--- a/lib/main.dart	2026-12-18 16:59:53.345736524 +0000
++++ b/lib/main.dart	2026-12-18 16:59:53.371522795 +0000
+@@ -13,6 +13,7 @@
+ 
+ import 'extras.dart';
+ import 'keys.dart';
++import 'privacy.dart';
+ import 'stability.dart';
+ 
+ // ───────────────────────── Theme ─────────────────────────
+@@ -246,7 +247,7 @@
+               ),
+             ),
+             builder: (context, child) => KeyClicks(child: child ?? const SizedBox()),
+-            home: const Home(),
++            home: const PolicyGate(child: Home()),
+           );
+         },
+       );
+@@ -1853,6 +1854,21 @@
+               ),
+             ]),
+             ],
++            const SizedBox(height: 14),
++            InkWell(
++              borderRadius: BorderRadius.circular(12),
++              onTap: () => Navigator.of(context)
++                  .push(MaterialPageRoute(builder: (_) => const PolicyPage())),
++              child: Padding(
++                padding: const EdgeInsets.symmetric(vertical: 10),
++                child: Row(children: [
++                  Expanded(
++                      child: Text('Политика конфиденциальности',
++                          style: t(15, p.text, w: 500))),
++                  Icon(Icons.chevron_right_rounded, color: p.sub),
++                ]),
++              ),
++            ),
+           ]),
+         );
+       },
+diff --git a/lib/privacy.dart b/lib/privacy.dart
+--- a/lib/privacy.dart	1970-01-01 00:00:00.000000000 +0000
++++ b/lib/privacy.dart	2026-12-18 16:59:53.346940843 +0000
+@@ -0,0 +1,225 @@
++import 'package:flutter/material.dart';
++import 'package:flutter/services.dart';
++import 'package:shared_preferences/shared_preferences.dart';
++
++import 'extras.dart';
++import 'main.dart';
++
++// ───────── Privacy policy ─────────
++// Mandatory first-run acceptance. Until the flag is stored, [PolicyGate] does
++// not build the rest of the app, so the VPN core is never initialised and
++// nothing can be connected.
++
++/// SharedPreferences key. Bump the suffix to force re-acceptance of a new text.
++const kPolicyKey = 'privacy_accepted_v1';
++
++const _policyTitle = 'Политика конфиденциальности';
++
++class PolicyGate extends StatefulWidget {
++  final Widget child;
++  const PolicyGate({super.key, required this.child});
++  @override
++  State<PolicyGate> createState() => _PolicyGateState();
++}
++
++class _PolicyGateState extends State<PolicyGate> {
++  bool? _accepted; // null = still reading the flag
++
++  @override
++  void initState() {
++    super.initState();
++    _load();
++  }
++
++  Future<void> _load() async {
++    var ok = false;
++    try {
++      ok = (await SharedPreferences.getInstance()).getBool(kPolicyKey) ?? false;
++    } catch (_) {}
++    if (mounted) setState(() => _accepted = ok);
++  }
++
++  Future<void> _accept() async {
++    try {
++      await (await SharedPreferences.getInstance()).setBool(kPolicyKey, true);
++    } catch (_) {}
++    if (mounted) setState(() => _accepted = true);
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    if (_accepted == true) return widget.child;
++    if (_accepted == null) {
++      return Scaffold(
++        backgroundColor: settings.pal.dark ? Colors.black : Colors.white,
++        body: const AppBackground(),
++      );
++    }
++    return PolicyPage(onAccept: _accept);
++  }
++}
++
++class PolicyPage extends StatefulWidget {
++  /// Non-null = mandatory mode (accept button, no way back).
++  /// Null = read-only mode opened from settings.
++  final Future<void> Function()? onAccept;
++  const PolicyPage({super.key, this.onAccept});
++  @override
++  State<PolicyPage> createState() => _PolicyPageState();
++}
++
++class _PolicyPageState extends State<PolicyPage> {
++  final _sc = ScrollController();
++  bool _atEnd = false;
++  bool _busy = false;
++
++  bool get _mandatory => widget.onAccept != null;
++
++  @override
++  void initState() {
++    super.initState();
++    _sc.addListener(_check);
++    // Short text on a tall screen: nothing to scroll, so unlock right away.
++    WidgetsBinding.instance.addPostFrameCallback((_) => _check());
++  }
++
++  @override
++  void dispose() {
++    _sc.dispose();
++    super.dispose();
++  }
++
++  void _check() {
++    if (!_sc.hasClients || _atEnd) return;
++    final m = _sc.position;
++    if (m.maxScrollExtent <= 0 || m.pixels >= m.maxScrollExtent - 8) {
++      setState(() => _atEnd = true);
++    }
++  }
++
++  Widget _body(Pal p) {
++    Widget para(String s) => Padding(
++          padding: const EdgeInsets.only(bottom: 14),
++          child: Text(s, style: t(15, p.text, h: 1.45)),
++        );
++    Widget bullet(String head, String rest) => Padding(
++          padding: const EdgeInsets.only(bottom: 10, left: 4),
++          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
++            Text('•  ', style: t(15, p.text, h: 1.45)),
++            Expanded(
++              child: Text.rich(
++                TextSpan(children: [
++                  TextSpan(text: head, style: t(15, p.text, w: 600, h: 1.45)),
++                  TextSpan(text: rest, style: t(15, p.text, h: 1.45)),
++                ]),
++              ),
++            ),
++          ]),
++        );
++    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
++      para('Мы не собираем и не храним историю посещённых сайтов, DNS-запросы и содержимое трафика.'),
++      para('Для работы сервиса мы обрабатываем только:'),
++      bullet('Данные аккаунта (Google ID или email)', ' — для авторизации и восстановления доступа.'),
++      bullet('Технические метаданные (объём трафика, время сессии)',
++          ' — для балансировки нагрузки. Они не привязаны к личности и удаляются по окончании расчётного периода.'),
++      const SizedBox(height: 4),
++      para('Мы не передаём личные данные третьим лицам.'),
++      para('Актуальная версия политики всегда доступна в приложении и на канале.'),
++    ]);
++  }
++
++  Widget _content(Pal p) => Scrollbar(
++        controller: _sc,
++        child: SingleChildScrollView(
++          controller: _sc,
++          padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
++          child: _body(p),
++        ),
++      );
++
++  @override
++  Widget build(BuildContext context) {
++    if (!_mandatory) {
++      return PageShell(
++        title: _policyTitle,
++        onBack: () => Navigator.of(context).maybePop(),
++        child: _content(settings.pal),
++      );
++    }
++    return ListenableBuilder(
++      listenable: settings,
++      builder: (context, _) {
++        final p = settings.pal;
++        return PopScope(
++          canPop: false,
++          // No acceptance, no app: back closes it instead of skipping the screen.
++          onPopInvokedWithResult: (didPop, _) {
++            if (!didPop) SystemNavigator.pop();
++          },
++          child: AnnotatedRegion<SystemUiOverlayStyle>(
++            value: SystemUiOverlayStyle(
++              statusBarColor: Colors.transparent,
++              systemNavigationBarColor: Colors.transparent,
++              systemNavigationBarContrastEnforced: false,
++              statusBarIconBrightness: p.dark ? Brightness.light : Brightness.dark,
++              systemNavigationBarIconBrightness:
++                  p.dark ? Brightness.light : Brightness.dark,
++            ),
++            child: Scaffold(
++              backgroundColor: p.dark ? Colors.black : Colors.white,
++              body: Stack(fit: StackFit.expand, children: [
++                const AppBackground(),
++                SafeArea(
++                  child: Column(children: [
++                    Padding(
++                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
++                      child: Align(
++                        alignment: Alignment.centerLeft,
++                        child: Text(_policyTitle, style: ts(24, p.text, w: 700)),
++                      ),
++                    ),
++                    Expanded(child: _content(p)),
++                    Padding(
++                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
++                      child: Column(mainAxisSize: MainAxisSize.min, children: [
++                        if (!_atEnd)
++                          Padding(
++                            padding: const EdgeInsets.only(bottom: 8),
++                            child: Text('Прокрутите текст до конца, чтобы продолжить',
++                                style: t(12, p.sub)),
++                          ),
++                        Opacity(
++                          opacity: _atEnd ? 1 : 0.45,
++                          child: Material(
++                            color: _atEnd ? p.text : p.text.withOpacity(0.08),
++                            shape: StadiumBorder(side: BorderSide(color: p.border)),
++                            child: InkWell(
++                              customBorder: const StadiumBorder(),
++                              onTap: (!_atEnd || _busy)
++                                  ? null
++                                  : () async {
++                                      setState(() => _busy = true);
++                                      await widget.onAccept!();
++                                    },
++                              child: Container(
++                                height: 54,
++                                alignment: Alignment.center,
++                                child: Text('Принять',
++                                    style: t(16, _atEnd ? (p.dark ? Colors.black : Colors.white) : p.text,
++                                        w: 600)),
++                              ),
++                            ),
++                          ),
++                        ),
++                      ]),
++                    ),
++                  ]),
++                ),
++              ]),
++            ),
++          ),
++        );
++      },
++    );
++  }
++}
