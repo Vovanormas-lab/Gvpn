@@ -28,9 +28,7 @@ jobs:
             mkdir -p nothing_vpn
             mv * nothing_vpn/ 2>/dev/null || true
           fi
-      - name: Apply privacy patch
-        working-directory: nothing_vpn
-        run: patch -p1 < ../privacy_policy.patch
+      
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
