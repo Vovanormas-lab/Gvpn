@@ -1,4 +1,4 @@
-name: Build G.VPN APK
+name: Build Trail VPN APK
 
 on:
   push:
@@ -18,21 +18,21 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Unpack sources
-        working-directory: .
+        working-directory: ${{ github.workspace }}
         run: |
-          ZIP=$(ls *.zip | head -1)
-          echo "Unpacking $ZIP"
-          unzip -o "$ZIP"
-          # Если внутри архива нет папки nothing_vpn, но есть pubspec.yaml — переносим в nothing_vpn
-          if [ ! -d nothing_vpn ] && [ -f pubspec.yaml ]; then
-            mkdir -p nothing_vpn
-            mv * nothing_vpn/ 2>/dev/null || true
-          fi
-      
+          zips=$(ls -1 *.zip 2>/dev/null | sort -V)
+          if [ -z "$zips" ]; then echo "No zip archive found in repo root"; exit 1; fi
+          for z in $zips; do
+            echo "Unpacking $z"
+            unzip -o -q "$z"
+          done
+          ls nothing_vpn
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
 
       - uses: subosito/flutter-action@v2
         with:
@@ -50,8 +50,7 @@ jobs:
         run: |
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' android/app/build.gradle*
           sed -i '/^android {/a\    packaging { jniLibs { useLegacyPackaging = true } }' android/app/build.gradle*
-          sed -i '/^android {/a\    lint { checkReleaseBuilds = false; abortOnError = false }' android/app/build.gradle*
-          sed -i 's/android:label="[^"]*"/android:label="G.VPN"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="[^"]*"/android:label="Trail VPN"/' android/app/src/main/AndroidManifest.xml
           sed -i 's/<activity/<activity android:screenOrientation="portrait"/' android/app/src/main/AndroidManifest.xml
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's#<manifest #<manifest xmlns:tools="http://schemas.android.com/tools" #' $M
@@ -59,26 +58,21 @@ jobs:
           for f in android/app/src/main/res/values*/styles.xml; do
             sed -i '/<style name="\(LaunchTheme\|NormalTheme\)"/a\        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>\n        <item name="android:statusBarColor">@android:color/transparent</item>\n        <item name="android:navigationBarColor">@android:color/transparent</item>' "$f"
           done
+
       - name: Quick Settings tile (manifest)
         run: |
           python3 - <<'PY'
           p = 'android/app/src/main/AndroidManifest.xml'
           m = open(p, encoding='utf-8').read()
-          s = '''    <service
-              android:name=".VpnTileService"
-              android:exported="true"
-              android:label="Trail VPN"
-              android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-              <intent-filter>
-                  <action android:name="android.service.quicksettings.action.QS_TILE"/>
-              </intent-filter>
-              <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="true"/>
-          </service>
-          '''
+          s = open('native/tile_service.xml', encoding='utf-8').read()
           assert '</application>' in m
           open(p, 'w', encoding='utf-8').write(m.replace('</application>', s + '</application>', 1))
           PY
-      - name: Native Kotlin (stats, app list)
+
+      - name: App icon (knight shield)
+        run: cp -r native/res/. android/app/src/main/res/
+
+      - name: Native Kotlin (stats, app list, tile)
         run: |
           F=$(find android/app/src/main -name 'MainActivity.kt' | head -1)
           PKG=$(grep -m1 '^package ' "$F")
@@ -87,11 +81,11 @@ jobs:
       - run: flutter pub get
 
       - name: Build
-        run: flutter build apk --release --split-per-abi --no-shrink
+        run: flutter build apk --release --split-per-abi --no-shrink --split-debug-info=build/symbols
 
       - uses: actions/upload-artifact@v4
         with:
-          name: G.VPN-apk
+          name: Trail_VPN-apk
           path: nothing_vpn/build/app/outputs/flutter-apk/*.apk
 
       - name: Publish release
@@ -100,3 +94,4 @@ jobs:
           tag_name: build-${{ github.run_number }}
           name: Build ${{ github.run_number }}
           files: nothing_vpn/build/app/outputs/flutter-apk/*.apk
+          
