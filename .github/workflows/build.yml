@@ -59,7 +59,25 @@ jobs:
           for f in android/app/src/main/res/values*/styles.xml; do
             sed -i '/<style name="\(LaunchTheme\|NormalTheme\)"/a\        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>\n        <item name="android:statusBarColor">@android:color/transparent</item>\n        <item name="android:navigationBarColor">@android:color/transparent</item>' "$f"
           done
-
+      - name: Quick Settings tile (manifest)
+        run: |
+          python3 - <<'PY'
+          p = 'android/app/src/main/AndroidManifest.xml'
+          m = open(p, encoding='utf-8').read()
+          s = '''    <service
+              android:name=".VpnTileService"
+              android:exported="true"
+              android:label="Trail VPN"
+              android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+              <intent-filter>
+                  <action android:name="android.service.quicksettings.action.QS_TILE"/>
+              </intent-filter>
+              <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="true"/>
+          </service>
+          '''
+          assert '</application>' in m
+          open(p, 'w', encoding='utf-8').write(m.replace('</application>', s + '</application>', 1))
+          PY
       - name: Native Kotlin (stats, app list)
         run: |
           F=$(find android/app/src/main -name 'MainActivity.kt' | head -1)
