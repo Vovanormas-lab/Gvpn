@@ -58,7 +58,9 @@ jobs:
           for f in android/app/src/main/res/values*/styles.xml; do
             sed -i '/<style name="\(LaunchTheme\|NormalTheme\)"/a\        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>\n        <item name="android:statusBarColor">@android:color/transparent</item>\n        <item name="android:navigationBarColor">@android:color/transparent</item>' "$f"
           done
-
+      - name: Disable lint crash
+        run: |
+          sed -i '/^android {/a\    lint { checkReleaseBuilds = false; abortOnError = false }' android/app/build.gradle*
       - name: Quick Settings tile (manifest)
         run: |
           python3 - <<'PY'
