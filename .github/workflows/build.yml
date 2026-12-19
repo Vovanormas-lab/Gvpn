@@ -1,4 +1,4 @@
-name: Build Trail VPN APK
+name: Build Deep Wood VPN APK
 
 on:
   push:
@@ -11,22 +11,33 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: nothing_vpn
     steps:
       - uses: actions/checkout@v4
 
       - name: Unpack sources
-        working-directory: ${{ github.workspace }}
         run: |
-          zips=$(ls -1 *.zip 2>/dev/null | sort -V)
-          if [ -z "$zips" ]; then echo "No zip archive found in repo root"; exit 1; fi
-          for z in $zips; do
-            echo "Unpacking $z"
-            unzip -o -q "$z"
+          set -e
+          # newest zip in the repo root (sorted by version in the name)
+          zip=$(ls -1 ./*.zip ./*.ZIP 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$zip" ]; then
+            echo "No .zip archive found in repo root:"; ls -la; exit 1
+          fi
+          echo "Unpacking $zip"
+          rm -rf /tmp/src && mkdir -p /tmp/src
+          unzip -q -o "$zip" -d /tmp/src
+          # project root = folder with the app's own pubspec.yaml (not third_party / example)
+          pub=$(find /tmp/src -name pubspec.yaml -not -path '*/third_party/*' -not -path '*/example/*' | awk '{print length, $0}' | sort -n | head -n 1 | cut -d' ' -f2-)
+          if [ -z "$pub" ]; then echo "pubspec.yaml not found in archive"; exit 1; fi
+          root=$(dirname "$pub")
+          echo "Project root in archive: $root"
+          # lay the project over the workspace root (keep this repo's own .github)
+          shopt -s dotglob
+          for x in "$root"/*; do
+            [ "$(basename "$x")" = ".github" ] && continue
+            cp -r "$x" ./
           done
-          ls nothing_vpn
+          ls -la
+          test -f pubspec.yaml && test -d lib && test -d native
 
       - uses: actions/setup-java@v4
         with:
@@ -50,7 +61,7 @@ jobs:
         run: |
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' android/app/build.gradle*
           sed -i '/^android {/a\    packaging { jniLibs { useLegacyPackaging = true } }' android/app/build.gradle*
-          sed -i 's/android:label="[^"]*"/android:label="Trail VPN"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="[^"]*"/android:label="Deep Wood VPN"/' android/app/src/main/AndroidManifest.xml
           sed -i 's/<activity/<activity android:screenOrientation="portrait"/' android/app/src/main/AndroidManifest.xml
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's#<manifest #<manifest xmlns:tools="http://schemas.android.com/tools" #' $M
@@ -58,10 +69,18 @@ jobs:
           for f in android/app/src/main/res/values*/styles.xml; do
             sed -i '/<style name="\(LaunchTheme\|NormalTheme\)"/a\        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>\n        <item name="android:statusBarColor">@android:color/transparent</item>\n        <item name="android:navigationBarColor">@android:color/transparent</item>' "$f"
           done
+
       - name: Disable lint crash
         run: |
-          sed -i '/^android {/a\    lint { checkReleaseBuilds = false; abortOnError = false }' android/app/build.gradle*
-      - name: Quick Settings tile (manifest)
+          for g in android/app/build.gradle.kts; do
+            [ -f "$g" ] && sed -i '/^android {/a\    lint { checkReleaseBuilds = false; abortOnError = false }' "$g"
+          done
+          for g in android/app/build.gradle; do
+            [ -f "$g" ] && sed -i '/^android {/a\    lint { checkReleaseBuilds false; abortOnError false }' "$g"
+          done
+          true
+
+      - name: Quick Settings tile (manifest entry)
         run: |
           python3 - <<'PY'
           p = 'android/app/src/main/AndroidManifest.xml'
@@ -71,7 +90,7 @@ jobs:
           open(p, 'w', encoding='utf-8').write(m.replace('</application>', s + '</application>', 1))
           PY
 
-      - name: App icon (knight shield)
+      - name: App icon
         run: cp -r native/res/. android/app/src/main/res/
 
       - name: Native Kotlin (stats, app list, tile)
@@ -87,13 +106,13 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Trail_VPN-apk
-          path: nothing_vpn/build/app/outputs/flutter-apk/*.apk
+          name: Deep_Wood_VPN-apk
+          path: build/app/outputs/flutter-apk/*.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
           name: Build ${{ github.run_number }}
-          files: nothing_vpn/build/app/outputs/flutter-apk/*.apk
-          
+          make_latest: true
+          files: build/app/outputs/flutter-apk/*.apk
